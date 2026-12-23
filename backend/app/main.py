@@ -31,7 +31,7 @@ DATA_DIR = Path(os.getenv("AISG_DATA_DIR", str(APP_DIR.parent / ".aisg"))).expan
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = DATA_DIR / "dashboard.db"
 POLICY_PATH = DATA_DIR / "policy.yaml"
-DEFAULT_POLICY = "rules: {}\n"
+DEFAULT_POLICY = """version: 1\nrules:\n  AISG-TOOL-UNSCOPED-SHELL:\n    action: warn\n  AISG-MCP-UNPINNED:\n    action: warn\n  AISG-FRAMEWORK-TOOL-DANGEROUS-EXEC:\n    action: warn\n  AISG-SECRET-001:\n    action: warn\n  AISG-PROMPT-INJECTION-001:\n    action: warn\n"""
 
 app = FastAPI(title="AISG Security Dashboard API", version="0.1.0")
 app.add_middleware(
