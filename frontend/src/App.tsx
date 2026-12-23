@@ -101,7 +101,8 @@ export default function App() {
     link.href = url; link.download = `aisg-${active.id}.csv`;
     document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
   }
-\n  const findings = useMemo(() => (active?.findings || []).filter(f =>
+
+  const findings = useMemo(() => (active?.findings || []).filter(f =>
     (severity === "all" || f.severity === severity) &&
     `${f.rule_id} ${f.path} ${f.message}`.toLowerCase().includes(query.toLowerCase())
   ), [active, severity, query]);
@@ -180,7 +181,8 @@ function TrendChart({history}:{history:HistoryItem[]}) {
  const points=history.map((x,i)=>({x:30+i*(width-60)/Math.max(1,history.length-1),y:112-x.finding_count/max*88,...x}));
  return <div className="trend-chart"><svg viewBox={`0 0 ${width} 145`} preserveAspectRatio="none" role="img" aria-label="Findings across recent scans"><line x1="20" y1="112" x2={width-15} y2="112" stroke="#293650"/><polyline points={points.map(p=>`${p.x},${p.y}`).join(" ")} fill="none" stroke="#42d68d" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/>{points.map(p=><g key={p.id}><circle cx={p.x} cy={p.y} r="4" fill="#42d68d"/><text x={p.x} y={p.y-10} textAnchor="middle" className="trend-value">{p.finding_count}</text><text x={p.x} y="132" textAnchor="middle" className="trend-label">{new Date(p.created_at).toLocaleDateString(undefined,{month:"short",day:"numeric"})}</text></g>)}</svg></div>;
 }
-\nfunction Stat({label,value,icon,tone}:{label:string;value:number;icon:React.ReactNode;tone:string}) {
+
+function Stat({label,value,icon,tone}:{label:string;value:number;icon:React.ReactNode;tone:string}) {
   return <div className="stat-card"><div className={`stat-icon ${tone}`}>{icon}</div><div><small>{label}</small><strong>{value}</strong></div><span className="stat-accent"/></div>;
 }
 function Empty({title,body}:{title:string;body:string}) {
