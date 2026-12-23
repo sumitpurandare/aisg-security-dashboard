@@ -89,7 +89,19 @@ export default function App() {
     document.body.appendChild(link); link.click(); link.remove();
   }
 
-  const findings = useMemo(() => (active?.findings || []).filter(f =>
+
+  function downloadCsv() {
+    if (!active) return;
+    const columns = ["rule_id","severity","confidence","path","line","message","recommendation","policy_action"] as const;
+    const quote = (value: unknown) => '"' + String(value ?? "").replace(/"/g, '""') + '"';
+    const csv = [columns.join(","), ...active.findings.map(f => columns.map(key => quote(f[key])).join(","))].join("\\r\\n");
+    const blob = new Blob(["\\uFEFF" + csv], {type:"text/csv;charset=utf-8;"});
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url; link.download = `aisg-${active.id}.csv`;
+    document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
+  }
+\n  const findings = useMemo(() => (active?.findings || []).filter(f =>
     (severity === "all" || f.severity === severity) &&
     `${f.rule_id} ${f.path} ${f.message}`.toLowerCase().includes(query.toLowerCase())
   ), [active, severity, query]);
@@ -119,7 +131,7 @@ export default function App() {
         {error && <div className="error-banner"><AlertTriangle size={16}/>{error}<button onClick={()=>setError("")}><X size={15}/></button></div>}
         {!health?.engine_available && <div className="notice"><AlertTriangle size={17}/><span><b>Scanner engine not ready.</b> Start the backend and install its requirements to enable scanning.</span></div>}
 
-        <div className="section-head"><div><h2>{active ? "Latest scan" : "Workspace snapshot"}</h2><p>{active ? active.target : "Select a previous scan or run a new one."}</p></div>{active && <div className="export-actions"><button className="secondary" onClick={()=>downloadReport("json")}><ArrowDownToLine size={15}/> JSON</button><button className="secondary" onClick={()=>downloadReport("sarif")}><ArrowDownToLine size={15}/> SARIF</button></div>}</div>
+        <div className="section-head"><div><h2>{active ? "Latest scan" : "Workspace snapshot"}</h2><p>{active ? active.target : "Select a previous scan or run a new one."}</p></div>{active && <div className="export-actions"><button className="secondary csv-button" onClick={downloadCsv}><ArrowDownToLine size={15}/> CSV</button><button className="secondary" onClick={()=>downloadReport("json")}><ArrowDownToLine size={15}/> JSON</button><button className="secondary" onClick={()=>downloadReport("sarif")}><ArrowDownToLine size={15}/> SARIF</button></div>}</div>
 
         <div className="stats-grid">
           <Stat label="Total findings" value={active?.summary.total ?? history[0]?.finding_count ?? 0} icon={<ShieldAlert/>} tone="purple"/>
@@ -128,7 +140,13 @@ export default function App() {
           <Stat label="Low severity" value={active?.summary.low ?? history[0]?.low_count ?? 0} icon={<CheckCircle2/>} tone="green"/>
         </div>
 
-        <div className="panel findings-panel">
+
+        <div className="analytics-grid">
+          <div className="panel chart-panel"><div className="panel-head"><div><h2>Findings by severity</h2><p>Distribution for the selected scan</p></div></div>{active ? <SeverityChart summary={active.summary}/> : <Empty title="Select a scan" body="Open a scan from history to see its severity distribution."/>}</div>
+          <div className="panel chart-panel"><div className="panel-head"><div><h2>Findings by rule</h2><p>Most frequent detection rules</p></div></div>{active ? <RuleChart findings={active.findings}/> : <Empty title="No scan selected" body="Rule breakdown appears when a scan is selected."/>}</div>
+          <div className="panel chart-panel trend-panel"><div className="panel-head"><div><h2>Scan trend</h2><p>Findings across recent scans</p></div></div>{history.length ? <TrendChart history={history.slice(0,7).reverse()}/> : <Empty title="No scan history" body="Run scans to build a trend over time."/>}</div>
+        </div>
+\n        <div className="panel findings-panel">
           <div className="panel-head"><div><h2>Findings</h2><p>{findings.length} results {active ? "in selected scan" : "in latest scan"}</p></div><div className="filters"><input aria-label="Search findings" placeholder="Search rules or files…" value={query} onChange={e=>setQuery(e.target.value)}/><select aria-label="Filter severity" value={severity} onChange={e=>setSeverity(e.target.value)}><option value="all">All severity</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></div></div>
           {!active && history.length === 0 ? <Empty title="No scans yet" body="Enter a local repository path above to run your first security scan."/> :
           findings.length === 0 ? <Empty title="No findings to display" body="Run a scan or adjust the active filters."/> :
@@ -147,7 +165,22 @@ export default function App() {
   </div>;
 }
 
-function Stat({label,value,icon,tone}:{label:string;value:number;icon:React.ReactNode;tone:string}) {
+
+function SeverityChart({summary}:{summary:Scan["summary"]}) {
+  const total=summary.total||0, values=[{label:"High",value:summary.high,color:"#ff647c"},{label:"Medium",value:summary.medium,color:"#f4b84f"},{label:"Low",value:summary.low,color:"#42d6a0"}];
+  let offset=0; const circumference=2*Math.PI*48;
+  return <div className="severity-chart"><svg viewBox="0 0 130 130" role="img" aria-label={`${total} total findings by severity`}><circle cx="65" cy="65" r="48" fill="none" stroke="#26334b" strokeWidth="13"/>{values.map(v=>{const length=total?v.value/total*circumference:0;const circle=<circle key={v.label} cx="65" cy="65" r="48" fill="none" stroke={v.color} strokeWidth="13" strokeDasharray={`${length} ${circumference-length}`} strokeDashoffset={-offset} transform="rotate(-90 65 65)"/>;offset+=length;return circle;})}<text x="65" y="62" textAnchor="middle" className="donut-total">{total}</text><text x="65" y="78" textAnchor="middle" className="donut-label">Findings</text></svg><div className="chart-legend">{values.map(v=><div key={v.label}><i style={{background:v.color}}/><span>{v.label}</span><b>{v.value} <small>({total?Math.round(v.value/total*100):0}%)</small></b></div>)}</div></div>;
+}
+function RuleChart({findings}:{findings:Finding[]}) {
+ const counts=Object.entries(findings.reduce<Record<string,number>>((a,f)=>{const k=f.rule_id.replace(/^AISG-/,"").slice(0,23);a[k]=(a[k]||0)+1;return a;},{})).sort((a,b)=>b[1]-a[1]).slice(0,5);const max=Math.max(1,...counts.map(x=>x[1]));
+ return counts.length?<div className="rule-chart">{counts.map(([label,value])=><div className="rule-bar-row" key={label}><span title={label}>{label}</span><div><i style={{width:`${value/max*100}%`}}/></div><b>{value}</b></div>)}</div>:<Empty title="No findings" body="No rule categories to chart for this scan."/>;
+}
+function TrendChart({history}:{history:HistoryItem[]}) {
+ const max=Math.max(1,...history.map(x=>x.finding_count)),width=Math.max(300,history.length*72);
+ const points=history.map((x,i)=>({x:30+i*(width-60)/Math.max(1,history.length-1),y:112-x.finding_count/max*88,...x}));
+ return <div className="trend-chart"><svg viewBox={`0 0 ${width} 145`} preserveAspectRatio="none" role="img" aria-label="Findings across recent scans"><line x1="20" y1="112" x2={width-15} y2="112" stroke="#293650"/><polyline points={points.map(p=>`${p.x},${p.y}`).join(" ")} fill="none" stroke="#42d68d" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/>{points.map(p=><g key={p.id}><circle cx={p.x} cy={p.y} r="4" fill="#42d68d"/><text x={p.x} y={p.y-10} textAnchor="middle" className="trend-value">{p.finding_count}</text><text x={p.x} y="132" textAnchor="middle" className="trend-label">{new Date(p.created_at).toLocaleDateString(undefined,{month:"short",day:"numeric"})}</text></g>)}</svg></div>;
+}
+\nfunction Stat({label,value,icon,tone}:{label:string;value:number;icon:React.ReactNode;tone:string}) {
   return <div className="stat-card"><div className={`stat-icon ${tone}`}>{icon}</div><div><small>{label}</small><strong>{value}</strong></div><span className="stat-accent"/></div>;
 }
 function Empty({title,body}:{title:string;body:string}) {
