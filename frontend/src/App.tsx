@@ -17,6 +17,13 @@ type HistoryItem = {
   finding_count: number; critical_count: number; high_count: number; medium_count: number; low_count: number;
 };
 
+const RAG_RULES = [
+  { id: "AISG-RAG-UNSAFE-DESERIALIZATION", label: "Unsafe deserialization" },
+  { id: "AISG-RAG-UNSCOPED-RETRIEVAL", label: "Unscoped retrieval" },
+  { id: "AISG-RAG-UNTRUSTED-SYSTEM-CONTEXT", label: "Untrusted system context" },
+  { id: "AISG-RAG-REMOTE-CODE-EXECUTION", label: "Remote code execution" },
+] as const;
+
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(API + path, {
     ...init, headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
@@ -107,6 +114,11 @@ export default function App() {
     `${f.rule_id} ${f.path} ${f.message}`.toLowerCase().includes(query.toLowerCase())
   ), [active, severity, query]);
 
+  const ragRuleCounts = useMemo(() => RAG_RULES.map(rule => ({
+    ...rule,
+    count: (active?.findings || []).filter(f => f.rule_id === rule.id).length,
+  })), [active]);
+
   return <div className="shell">
     <aside className="sidebar">
       <div className="brand"><div className="brand-mark"><Shield size={21}/></div><div><b>AISG</b><small>SECURITY GATE</small></div></div>
@@ -147,7 +159,21 @@ export default function App() {
           <div className="panel chart-panel"><div className="panel-head"><div><h2>Findings by rule</h2><p>Most frequent detection rules</p></div></div>{active ? <RuleChart findings={active.findings}/> : <Empty title="No scan selected" body="Rule breakdown appears when a scan is selected."/>}</div>
           <div className="panel chart-panel trend-panel"><div className="panel-head"><div><h2>Scan trend</h2><p>Findings across recent scans</p></div></div>{history.length ? <TrendChart history={history.slice(0,7).reverse()}/> : <Empty title="No scan history" body="Run scans to build a trend over time."/>}</div>
         </div>
-\n        <div className="panel findings-panel">
+\n        <div className="panel rag-panel">
+          <div className="panel-head">
+            <div><h2>RAG security coverage</h2><p>Results for the four integrated RAG detection rules</p></div>
+            {active && <span className="rag-total">{ragRuleCounts.reduce((sum, rule) => sum + rule.count, 0)} matches</span>}
+          </div>
+          {active ? <div className="rag-rule-grid">{ragRuleCounts.map(rule => (
+            <div className="rag-rule" key={rule.id}>
+              <span className={rule.count > 0 ? "rag-indicator detected" : "rag-indicator"} />
+              <div><b>{rule.label}</b><small>{rule.id}</small></div>
+              <strong>{rule.count}</strong>
+            </div>
+          ))}</div> : <Empty title="Select a scan" body="Run or open a scan to see which RAG security rules matched."/>}
+        </div>
+
+        <div className="panel findings-panel">
           <div className="panel-head"><div><h2>Findings</h2><p>{findings.length} results {active ? "in selected scan" : "in latest scan"}</p></div><div className="filters"><input aria-label="Search findings" placeholder="Search rules or files…" value={query} onChange={e=>setQuery(e.target.value)}/><select aria-label="Filter severity" value={severity} onChange={e=>setSeverity(e.target.value)}><option value="all">All severity</option><option value="critical">Critical</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></div></div>
           {!active && history.length === 0 ? <Empty title="No scans yet" body="Enter a local repository path above to run your first security scan."/> :
           findings.length === 0 ? <Empty title="No findings to display" body="Run a scan or adjust the active filters."/> :
