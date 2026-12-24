@@ -54,6 +54,7 @@ The frontend expects the API at http://127.0.0.1:8000. Set `VITE_API_URL` to ove
 - `GET /api/scans` — recent scan history
 - `GET /api/scans/{scan_id}` — scan details and findings
 - `GET /api/scans/{scan_id}/report?format=json|sarif` — download report
+- Dashboard includes severity summaries, rule distribution, scan trends, and per-rule RAG security coverage for the selected scan.
 - `GET /api/policy` and `PUT /api/policy` — read/update local YAML policy
 
 Interactive API docs: http://127.0.0.1:8000/docs
