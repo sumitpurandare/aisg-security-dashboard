@@ -101,8 +101,8 @@ export default function App() {
     if (!active) return;
     const columns = ["rule_id","severity","confidence","path","line","message","recommendation","policy_action"] as const;
     const quote = (value: unknown) => '"' + String(value ?? "").replace(/"/g, '""') + '"';
-    const csv = [columns.join(","), ...active.findings.map(f => columns.map(key => quote(f[key])).join(","))].join("\\r\\n");
-    const blob = new Blob(["\\uFEFF" + csv], {type:"text/csv;charset=utf-8;"});
+    const csv = [columns.join(","), ...active.findings.map(f => columns.map(key => quote(f[key])).join(","))].join("\r\n");
+    const blob = new Blob(["\uFEFF" + csv], {type:"text/csv;charset=utf-8;"});
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url; link.download = `aisg-${active.id}.csv`;
