@@ -31,7 +31,29 @@ DATA_DIR = Path(os.getenv("AISG_DATA_DIR", str(APP_DIR.parent / ".aisg"))).expan
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = DATA_DIR / "dashboard.db"
 POLICY_PATH = DATA_DIR / "policy.yaml"
-DEFAULT_POLICY = """version: 1\nrules:\n  AISG-TOOL-UNSCOPED-SHELL:\n    action: warn\n  AISG-MCP-UNPINNED:\n    action: warn\n  AISG-FRAMEWORK-TOOL-DANGEROUS-EXEC:\n    action: warn\n  AISG-SECRET-001:\n    action: warn\n  AISG-PROMPT-INJECTION-001:\n    action: warn\n"""
+
+# Keep this in sync with aisg.policy.DEFAULT_POLICY at the pinned engine revision.
+DEFAULT_POLICY = """version: 1
+rules:
+  AISG-TOOL-UNSCOPED-SHELL:
+    action: warn
+  AISG-MCP-UNPINNED:
+    action: warn
+  AISG-FRAMEWORK-TOOL-DANGEROUS-EXEC:
+    action: warn
+  AISG-SECRET-001:
+    action: warn
+  AISG-PYTHON-DANGEROUS-EXEC:
+    action: warn
+  AISG-RAG-UNSAFE-DESERIALIZATION:
+    action: warn
+  AISG-RAG-UNSCOPED-RETRIEVAL:
+    action: warn
+  AISG-RAG-UNTRUSTED-SYSTEM-CONTEXT:
+    action: warn
+  AISG-RAG-REMOTE-CODE-EXECUTION:
+    action: warn
+"""
 
 app = FastAPI(title="AISG Security Dashboard API", version="0.1.0")
 app.add_middleware(
@@ -65,12 +87,17 @@ def init_db() -> None:
                 target TEXT NOT NULL,
                 created_at TEXT NOT NULL,
                 finding_count INTEGER NOT NULL,
+                critical_count INTEGER NOT NULL DEFAULT 0,
                 high_count INTEGER NOT NULL,
                 medium_count INTEGER NOT NULL,
                 low_count INTEGER NOT NULL,
                 findings_json TEXT NOT NULL
             )
         """)
+        # Existing local databases are upgraded in place without losing scan history.
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(scans)")}
+        if "critical_count" not in columns:
+            db.execute("ALTER TABLE scans ADD COLUMN critical_count INTEGER NOT NULL DEFAULT 0")
 
 
 @app.on_event("startup")
@@ -83,6 +110,7 @@ def startup() -> None:
 def counts(findings: list[dict]) -> dict:
     return {
         "total": len(findings),
+        "critical": sum(f.get("severity") == "critical" for f in findings),
         "high": sum(f.get("severity") == "high" for f in findings),
         "medium": sum(f.get("severity") == "medium" for f in findings),
         "low": sum(f.get("severity") == "low" for f in findings),
@@ -121,10 +149,10 @@ def create_scan(request: ScanRequest) -> dict:
     with connect() as db:
         db.execute(
             """INSERT INTO scans
-            (id, target, created_at, finding_count, high_count, medium_count, low_count, findings_json)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-            (scan_id, str(target.resolve()), created_at, summary["total"], summary["high"],
-             summary["medium"], summary["low"], json.dumps(findings)),
+            (id, target, created_at, finding_count, critical_count, high_count, medium_count, low_count, findings_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (scan_id, str(target.resolve()), created_at, summary["total"], summary["critical"],
+             summary["high"], summary["medium"], summary["low"], json.dumps(findings)),
         )
     return {"id": scan_id, "target": str(target.resolve()), "created_at": created_at,
             "summary": summary, "findings": findings}
@@ -135,7 +163,7 @@ def list_scans(limit: int = 25) -> list[dict]:
     limit = max(1, min(limit, 100))
     with connect() as db:
         rows = db.execute(
-            "SELECT id, target, created_at, finding_count, high_count, medium_count, low_count "
+            "SELECT id, target, created_at, finding_count, critical_count, high_count, medium_count, low_count "
             "FROM scans ORDER BY created_at DESC LIMIT ?", (limit,)
         ).fetchall()
     return [dict(row) for row in rows]
@@ -150,6 +178,7 @@ def get_scan(scan_id: str) -> dict:
     result["findings"] = json.loads(result.pop("findings_json"))
     result["summary"] = {
         "total": result.pop("finding_count"),
+        "critical": result.pop("critical_count", 0),
         "high": result.pop("high_count"),
         "medium": result.pop("medium_count"),
         "low": result.pop("low_count"),
@@ -186,18 +215,18 @@ def get_policy() -> dict:
 
 @app.put("/api/policy")
 def update_policy(request: PolicyRequest) -> dict:
+    temp_path = DATA_DIR / f"policy.validation.{uuid.uuid4().hex}.yaml"
     try:
         parsed = yaml.safe_load(request.content) or {}
         if not isinstance(parsed, dict):
             raise ValueError("Policy YAML must contain a mapping at its root.")
-        temp_path = DATA_DIR / "policy.validation.yaml"
         temp_path.write_text(request.content, encoding="utf-8")
         if AISG_AVAILABLE:
             load_policy(str(temp_path))
-        temp_path.unlink(missing_ok=True)
     except Exception as exc:
-        (DATA_DIR / "policy.validation.yaml").unlink(missing_ok=True)
         raise HTTPException(status_code=400, detail=f"Invalid policy: {exc}") from exc
+    finally:
+        temp_path.unlink(missing_ok=True)
     POLICY_PATH.write_text(request.content, encoding="utf-8")
     return {"saved": True}
 

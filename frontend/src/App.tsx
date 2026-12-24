@@ -4,18 +4,25 @@ import { Activity, AlertTriangle, ArrowDownToLine, CheckCircle2, ChevronRight, C
 const API = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
 
 type Finding = {
-  rule_id: string; severity: "high" | "medium" | "low"; confidence: string;
+  rule_id: string; severity: "critical" | "high" | "medium" | "low"; confidence: string;
   path: string; line: number; message: string; recommendation: string; policy_action: string;
 };
 type Scan = {
   id: string; target: string; created_at: string;
-  summary: { total: number; high: number; medium: number; low: number };
+  summary: { total: number; critical: number; high: number; medium: number; low: number };
   findings: Finding[];
 };
 type HistoryItem = {
   id: string; target: string; created_at: string;
-  finding_count: number; high_count: number; medium_count: number; low_count: number;
+  finding_count: number; critical_count: number; high_count: number; medium_count: number; low_count: number;
 };
+
+const RAG_RULES = [
+  { id: "AISG-RAG-UNSAFE-DESERIALIZATION", label: "Unsafe deserialization" },
+  { id: "AISG-RAG-UNSCOPED-RETRIEVAL", label: "Unscoped retrieval" },
+  { id: "AISG-RAG-UNTRUSTED-SYSTEM-CONTEXT", label: "Untrusted system context" },
+  { id: "AISG-RAG-REMOTE-CODE-EXECUTION", label: "Remote code execution" },
+] as const;
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(API + path, {
@@ -94,8 +101,8 @@ export default function App() {
     if (!active) return;
     const columns = ["rule_id","severity","confidence","path","line","message","recommendation","policy_action"] as const;
     const quote = (value: unknown) => '"' + String(value ?? "").replace(/"/g, '""') + '"';
-    const csv = [columns.join(","), ...active.findings.map(f => columns.map(key => quote(f[key])).join(","))].join("\\r\\n");
-    const blob = new Blob(["\\uFEFF" + csv], {type:"text/csv;charset=utf-8;"});
+    const csv = [columns.join(","), ...active.findings.map(f => columns.map(key => quote(f[key])).join(","))].join("\r\n");
+    const blob = new Blob(["\uFEFF" + csv], {type:"text/csv;charset=utf-8;"});
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url; link.download = `aisg-${active.id}.csv`;
@@ -106,6 +113,11 @@ export default function App() {
     (severity === "all" || f.severity === severity) &&
     `${f.rule_id} ${f.path} ${f.message}`.toLowerCase().includes(query.toLowerCase())
   ), [active, severity, query]);
+
+  const ragRuleCounts = useMemo(() => RAG_RULES.map(rule => ({
+    ...rule,
+    count: (active?.findings || []).filter(f => f.rule_id === rule.id).length,
+  })), [active]);
 
   return <div className="shell">
     <aside className="sidebar">
@@ -136,7 +148,7 @@ export default function App() {
 
         <div className="stats-grid">
           <Stat label="Total findings" value={active?.summary.total ?? history[0]?.finding_count ?? 0} icon={<ShieldAlert/>} tone="purple"/>
-          <Stat label="High severity" value={active?.summary.high ?? history[0]?.high_count ?? 0} icon={<AlertTriangle/>} tone="red"/>
+          <Stat label="Critical severity" value={active?.summary.critical ?? history[0]?.critical_count ?? 0} icon={<ShieldAlert/>} tone="red"/>\n          <Stat label="High severity" value={active?.summary.high ?? history[0]?.high_count ?? 0} icon={<AlertTriangle/>} tone="red"/>
           <Stat label="Medium severity" value={active?.summary.medium ?? history[0]?.medium_count ?? 0} icon={<CircleDot/>} tone="amber"/>
           <Stat label="Low severity" value={active?.summary.low ?? history[0]?.low_count ?? 0} icon={<CheckCircle2/>} tone="green"/>
         </div>
@@ -147,8 +159,22 @@ export default function App() {
           <div className="panel chart-panel"><div className="panel-head"><div><h2>Findings by rule</h2><p>Most frequent detection rules</p></div></div>{active ? <RuleChart findings={active.findings}/> : <Empty title="No scan selected" body="Rule breakdown appears when a scan is selected."/>}</div>
           <div className="panel chart-panel trend-panel"><div className="panel-head"><div><h2>Scan trend</h2><p>Findings across recent scans</p></div></div>{history.length ? <TrendChart history={history.slice(0,7).reverse()}/> : <Empty title="No scan history" body="Run scans to build a trend over time."/>}</div>
         </div>
-\n        <div className="panel findings-panel">
-          <div className="panel-head"><div><h2>Findings</h2><p>{findings.length} results {active ? "in selected scan" : "in latest scan"}</p></div><div className="filters"><input aria-label="Search findings" placeholder="Search rules or files…" value={query} onChange={e=>setQuery(e.target.value)}/><select aria-label="Filter severity" value={severity} onChange={e=>setSeverity(e.target.value)}><option value="all">All severity</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></div></div>
+\n        <div className="panel rag-panel">
+          <div className="panel-head">
+            <div><h2>RAG security coverage</h2><p>Results for the four integrated RAG detection rules</p></div>
+            {active && <span className="rag-total">{ragRuleCounts.reduce((sum, rule) => sum + rule.count, 0)} matches</span>}
+          </div>
+          {active ? <div className="rag-rule-grid">{ragRuleCounts.map(rule => (
+            <div className="rag-rule" key={rule.id}>
+              <span className={rule.count > 0 ? "rag-indicator detected" : "rag-indicator"} />
+              <div><b>{rule.label}</b><small>{rule.id}</small></div>
+              <strong>{rule.count}</strong>
+            </div>
+          ))}</div> : <Empty title="Select a scan" body="Run or open a scan to see which RAG security rules matched."/>}
+        </div>
+
+        <div className="panel findings-panel">
+          <div className="panel-head"><div><h2>Findings</h2><p>{findings.length} results {active ? "in selected scan" : "in latest scan"}</p></div><div className="filters"><input aria-label="Search findings" placeholder="Search rules or files…" value={query} onChange={e=>setQuery(e.target.value)}/><select aria-label="Filter severity" value={severity} onChange={e=>setSeverity(e.target.value)}><option value="all">All severity</option><option value="critical">Critical</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></div></div>
           {!active && history.length === 0 ? <Empty title="No scans yet" body="Enter a local repository path above to run your first security scan."/> :
           findings.length === 0 ? <Empty title="No findings to display" body="Run a scan or adjust the active filters."/> :
           <div className="finding-list">{findings.map((f,i)=><div className="finding" key={`${f.rule_id}-${f.path}-${f.line}-${i}`}><div className={`severity ${f.severity}`}>{f.severity}</div><div className="finding-main"><div className="finding-title">{f.rule_id}</div><div className="finding-message">{f.message}</div><div className="finding-meta"><span><FileCode2 size={13}/>{f.path}:{f.line}</span><span>Confidence: {f.confidence}</span><span>Policy: {f.policy_action}</span></div><div className="recommendation"><b>Recommendation</b>{f.recommendation}</div></div></div>)}</div>}
@@ -168,7 +194,7 @@ export default function App() {
 
 
 function SeverityChart({summary}:{summary:Scan["summary"]}) {
-  const total=summary.total||0, values=[{label:"High",value:summary.high,color:"#ff647c"},{label:"Medium",value:summary.medium,color:"#f4b84f"},{label:"Low",value:summary.low,color:"#42d6a0"}];
+  const total=summary.total||0, values=[{label:"Critical",value:summary.critical,color:"#d75cff"},{label:"High",value:summary.high,color:"#ff647c"},{label:"Medium",value:summary.medium,color:"#f4b84f"},{label:"Low",value:summary.low,color:"#42d6a0"}];
   let offset=0; const circumference=2*Math.PI*48;
   return <div className="severity-chart"><svg viewBox="0 0 130 130" role="img" aria-label={`${total} total findings by severity`}><circle cx="65" cy="65" r="48" fill="none" stroke="#26334b" strokeWidth="13"/>{values.map(v=>{const length=total?v.value/total*circumference:0;const circle=<circle key={v.label} cx="65" cy="65" r="48" fill="none" stroke={v.color} strokeWidth="13" strokeDasharray={`${length} ${circumference-length}`} strokeDashoffset={-offset} transform="rotate(-90 65 65)"/>;offset+=length;return circle;})}<text x="65" y="62" textAnchor="middle" className="donut-total">{total}</text><text x="65" y="78" textAnchor="middle" className="donut-label">Findings</text></svg><div className="chart-legend">{values.map(v=><div key={v.label}><i style={{background:v.color}}/><span>{v.label}</span><b>{v.value} <small>({total?Math.round(v.value/total*100):0}%)</small></b></div>)}</div></div>;
 }
